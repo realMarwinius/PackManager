@@ -109,7 +109,7 @@ public final class PackService implements PlayerLink.Owner {
         this.data = plugin.getDataFolder().toPath();
         this.links = new LinkCache(data.resolve("cache"), log);
         this.learned = new Learned(data.resolve("data/learned.json"), log);
-        this.finder = new SourceFinder(data, plugin.getServer().getWorldContainer().toPath().toAbsolutePath().normalize(), links, log);
+        this.finder = new SourceFinder(data, Path.of("").toAbsolutePath(), links, log);
     }
 
     void enable() {

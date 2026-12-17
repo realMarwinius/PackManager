@@ -44,6 +44,8 @@ class PackHostTest {
                 s.getOutputStream().write(new byte[]{16, 0, 1, 2});
                 assertEquals(-1, in.read());
             }
+            host.stop();
+            host.startOwnPort(port); // like /packs reload
         } finally {
             host.stop();
         }

@@ -33,6 +33,7 @@ public final class PackHost {
 
     private final Map<String, ByteBuf> packs = new LinkedHashMap<>();
     private NioEventLoopGroup group;
+    private Channel server;
     private boolean shared;
 
     /** Puts a pack online at {@link #path}. */
@@ -79,13 +80,13 @@ public final class PackHost {
     @SuppressWarnings("deprecation") // still the way that works on every Netty version Paper ships
     public void startOwnPort(int port) throws Exception {
         group = new NioEventLoopGroup(2);
-        new ServerBootstrap().group(group).channel(NioServerSocketChannel.class)
+        server = new ServerBootstrap().group(group).channel(NioServerSocketChannel.class)
                 .childHandler(new ChannelInitializer<>() {
                     @Override
                     protected void initChannel(Channel ch) {
                         ch.pipeline().addLast(new Handler(false));
                     }
-                }).bind(port).sync();
+                }).bind(port).sync().channel();
     }
 
     public synchronized void stop() {
@@ -98,6 +99,9 @@ public final class PackHost {
             }
             shared = false;
         }
+        // Wait until the port is free, so a reload can open it again.
+        if (server != null) server.close().syncUninterruptibly();
+        server = null;
         if (group != null) group.shutdownGracefully(0, 2, TimeUnit.SECONDS);
         group = null;
         packs.values().forEach(ByteBuf::release);
