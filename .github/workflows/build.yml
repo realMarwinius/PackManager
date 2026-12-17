@@ -35,33 +35,6 @@ jobs:
         run: |
           for v in 1.21.11 26.3; do echo "== Paper $v"; tools/server-check.sh "$v"; done
 
-      - name: Temp probe
-        if: always()
-        run: |
-          W=$GITHUB_WORKSPACE; mkdir -p /tmp/p/out && cd /tmp/p
-          R=https://github.com/realMarwinius
-          curl -fsSLO $R/Dialogues/releases/download/latest/Dialogues.jar; curl -fsSLO $R/CardShop/releases/download/latest/CardShop.jar
-          curl -fsSLO $R/Wrapped/releases/download/latest/Wrapped-2.0.0.jar || true
-          git clone -q --depth 1 $R/LumenUI lui; git clone -q --depth 1 $R/Wrapped wr
-          (cd lui && chmod +x gradlew && JAVA_HOME=$JAVA_HOME_21_X64 ./gradlew -q build --no-daemon); cp lui/build/libs/*.jar LumenUI.jar
-          (cd wr && chmod +x gradlew && JAVA_HOME=$JAVA_HOME_21_X64 ./gradlew -q build --no-daemon); cp wr/build/libs/Wrapped-2.0.0.jar Wrapped.jar
-          cat > Real.java <<'J'
-          import de.marwinius.packmanager.source.*; import de.marwinius.packmanager.merge.*; import java.nio.file.*; import java.util.*; import java.util.logging.Logger;
-          class Real { public static void main(String[] a) throws Exception {
-            Path d=Path.of("data").toAbsolutePath(); var l=Logger.getLogger("x"); var f=new SourceFinder(d,Path.of("").toAbsolutePath(),new LinkCache(d.resolve("cache"),l),l);
-            List<SourceFinder.PluginInfo> ps=new ArrayList<>(); for (String n: List.of("CardShop","Dialogues","LumenUI","Wrapped")) ps.add(new SourceFinder.PluginInfo(n,Path.of(n+".jar"),Path.of("none/"+n)));
-            for (int i=0;i<2;i++) { var r=f.find(new SourceFinder.Settings(true,List.of(),List.of(),List.of()),ps,Map.of()); for (var p:r.packs()) System.out.println("REAL "+p.name()+" | "+p.origin()+" | "+p.files().size()+" | "+p.keys());
-            var m=PackMerger.merge(r.packs(),new com.google.gson.JsonPrimitive("x"),null); System.out.println("REAL "+m.sha1()+" "+m.files()+" "+m.conflicts()); Files.write(Path.of("merged.zip"),m.zip()); }
-          }}
-          J
-          for v in 1.21.11 26.3; do
-            S=$W/build/server-check/$v; CP=$(find $S/versions $S/libraries -name '*.jar' | tr '\n' ':')$W/build/classes/java/main
-            javac -nowarn -d out -cp "$CP" Real.java && java -cp "out:$CP" Real
-            java -cp "$S/out:$CP" ServerCheck /tmp/p/merged.zip | grep -E "merged|checks|Error" 
-          done
-          curl -sL $R/Wrapped/releases/download/latest/Wrapped-ResourcePack.zip | sha1sum; unzip -p Wrapped.jar pack.sha1; echo
-          javap -p -c -cp "$(find $W/build/server-check/26.3/versions -name '*.jar' | head -1)" org.bukkit.craftbukkit.entity.CraftPlayer | grep -A60 "void setResourcePack(java.util.UUID, java.lang.String, byte.., net" | sed 's/^/JP /'
-
       - uses: actions/upload-artifact@v5
         with:
           name: PackManager

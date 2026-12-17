@@ -11,5 +11,7 @@ url=$(curl -fsSL -A "PackManager-CI (github.com/realMarwinius/PackManager)" \
 [ -f paper.jar ] || curl -fsSL -A PackManager-CI -o paper.jar "$url"
 java -Dpaperclip.patchonly=true -jar paper.jar > patch.log || { tail -20 patch.log; exit 1; }
 cp=$(find "$work/versions" "$work/libraries" -name '*.jar' | tr '\n' ':')$root/build/classes/java/main
-mkdir -p out && javac -nowarn -d out -cp "$cp" "$root/tools/ServerCheck.java"
+# Does the whole plugin still compile against this version?
+mkdir -p plugin out && javac -nowarn -proc:none -d plugin -cp "$cp" $(find "$root/src/main/java" -name "*.java")
+javac -nowarn -d out -cp "$cp" "$root/tools/ServerCheck.java"
 java -cp "out:$cp" ServerCheck "${@:2}"

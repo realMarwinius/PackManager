@@ -66,6 +66,9 @@ if (!packManager) {
 
 Check this when a player joins, not in `onEnable` (PackManager may load later).
 
+Use `player.sendResourcePacks(...)` with `.replace(false)` for that, not `player.setResourcePack(...)`: the second one
+first removes the packs of all other plugins from the player. (PackManager blocks that, but without it they get lost.)
+
 ## 4. Know whether a player has the pack
 
 Only needed if the plugin shows something else without the pack. The merged pack always has the same id:
@@ -100,7 +103,7 @@ Restart and run `/packs`. The plugin has to be in the list; hover over it (or lo
 | Plugin | To do before its repo can be private |
 |---|---|
 | StatsLeaderboard | Nothing, the pack is already in the jar |
-| Wrapped | Nothing with PackManager, the pack is already in the jar. (Without PackManager: `resource-pack.mode: self-host`) |
+| Wrapped | Nothing with PackManager, the pack is already in the jar. It may log that its pack "isn't online"; that can be ignored. (Without PackManager: `resource-pack.mode: self-host`) |
 | CardShop | Step 1 with `resourcepack`, and run `generate_resourcepack.py` before the Gradle build. Then `resource-pack.url: ""` |
 | LumenUI | Steps 1, 3 and 4 (`PackManager.java`, `MenuListener.java`). Then `resource-pack.url: ""` |
 | Dialogues | Step 1 (Maven). Then `pack.url: ""`; keep `trust-any-pack: true` |
