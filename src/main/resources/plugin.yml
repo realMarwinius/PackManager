@@ -1,0 +1,22 @@
+name: PackManager
+version: '${version}'
+main: de.marwinius.packmanager.PackManagerPlugin
+api-version: '1.21'
+folia-supported: true
+author: realMarwinius
+description: Merges the resource packs of all plugins into one.
+
+commands:
+  packs:
+    description: Show, rebuild and send the merged resource pack
+    aliases: [packmanager]
+    permission: packmanager.admin
+    usage: /<command> [list|reload|send]
+
+permissions:
+  packmanager.admin:
+    description: Use /packs
+    default: op
+  packmanager.bypass:
+    description: Not kicked when declining the pack
+    default: false

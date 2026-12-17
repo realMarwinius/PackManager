@@ -1,0 +1,52 @@
+# =============================================================================================
+#  PackManager - merges the resource packs of all plugins into one
+#  Your own packs: put zips or folders into plugins/PackManager/packs
+#  Apply changes in this file with /packs reload
+#  Texts use MiniMessage: https://docs.advntr.dev/minimessage/format.html
+# =============================================================================================
+
+# Text under the pack name in the resource pack menu.
+description: "<#ffd900><bold>Life10steal</bold></#ffd900> <#d6dcff>server pack</#d6dcff>"
+# Picture of the pack. PNG or JPG in plugins/PackManager, any size (it is cropped to a square).
+icon: icon.png
+
+# true = players who decline the pack can't play. Permission packmanager.bypass skips that.
+required: true
+prompt: "<gray>This server uses its own resource pack."
+kick-message: "<#ff3d45><bold>RESOURCE PACK REQUIRED</bold></#ff3d45>\n\n<gray>Rejoin and click</gray> <white>Yes</white><gray>, or set</gray> <white>Server Resource Packs: Enabled</white> <gray>in the server list.</gray>"
+
+plugins:
+  # Look for packs inside the jars and behind the pack links in the config.yml of every plugin.
+  scan: true
+  # If a plugin sends a pack that wasn't found that way, fetch it and merge it too.
+  learn: true
+
+# More packs: links to a .zip, or paths starting in the server folder.
+# extra:
+#   - https://example.com/pack.zip
+#   - plugins/SomePlugin/pack.zip
+extra: []
+
+# Only matters if two packs contain the same file. The first pack in this list wins.
+# Names are shown by /packs. Packs not listed here: packs folder first, then extra, then plugins.
+priority: []
+
+# Packs that should not be merged. Their plugins send them separately, like without PackManager.
+disabled: []
+
+# The pack is rebuilt on every start, and whenever something in the packs folder changes.
+# Players who are online get a new version when they rejoin, because loading a pack freezes the game for
+# a moment (bad in a fight). true = send it to everyone right away.
+update-online-players: false
+# Also check the links for new versions every X minutes while the server runs. 0 = only on start and /packs reload.
+# Careful: a new pack can need a new plugin jar, which is only loaded on a restart.
+check-links-minutes: 0
+
+hosting:
+  # minecraft-port: players download the pack over the normal server port. Nothing to open or set up.
+  # own-port:       use the port below instead (it has to be open).
+  mode: minecraft-port
+  port: 8170
+  # Empty = the address the player used to join. Only needed behind Velocity, BungeeCord or TCPShield,
+  # e.g. "http://203.0.113.5:25565" (an address that leads directly to this server).
+  public-url: ""
