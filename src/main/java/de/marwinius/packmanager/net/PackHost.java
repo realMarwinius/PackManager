@@ -13,11 +13,13 @@ import io.netty.handler.codec.ByteToMessageDecoder;
 import net.kyori.adventure.key.Key;
 
 import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -35,6 +37,8 @@ public final class PackHost {
     private NioEventLoopGroup group;
     private Channel server;
     private boolean shared;
+    /** Player IP -> what happened with the last download from there. */
+    private final Map<String, String> downloads = new ConcurrentHashMap<>();
 
     /** Puts a pack online at {@link #path}. */
     public synchronized void publish(String sha1, byte[] zip) {
@@ -49,6 +53,15 @@ public final class PackHost {
 
     public static String path(String sha1) {
         return "/packmanager/" + sha1 + ".zip";
+    }
+
+    /** "started", "finished" or "was cut off" for the last download from this IP, null if none arrived. */
+    public String download(String ip) {
+        return downloads.get(ip);
+    }
+
+    public void forgetDownload(String ip) {
+        downloads.remove(ip);
     }
 
     private synchronized ByteBuf find(String path) {
@@ -151,7 +164,12 @@ public final class PackHost {
                 pack.release();
                 pack = null;
             }
-            ctx.writeAndFlush(pack == null ? Unpooled.EMPTY_BUFFER : pack).addListener(ChannelFutureListener.CLOSE);
+            String ip = pack != null && ctx.channel().remoteAddress() instanceof InetSocketAddress a && a.getAddress() != null
+                    ? a.getAddress().getHostAddress() : null;
+            if (ip != null) downloads.put(ip, "started");
+            ctx.writeAndFlush(pack == null ? Unpooled.EMPTY_BUFFER : pack).addListener(f -> {
+                if (ip != null) downloads.put(ip, f.isSuccess() ? "finished" : "was cut off");
+            }).addListener(ChannelFutureListener.CLOSE);
         }
 
         private static boolean startsLike(ByteBuf in, String word) {

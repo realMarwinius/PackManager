@@ -80,6 +80,10 @@ public final class PackService implements PlayerLink.Owner {
         volatile List<String> routes;
         volatile int route;
         volatile int discarded;
+        /** Counts the sends, so a late check knows whether it is still about the same one. */
+        volatile int sends;
+        volatile boolean accepted;
+        volatile boolean done;
 
         Viewer(Player player, PlayerLink link) {
             this.player = player;
@@ -493,7 +497,10 @@ public final class PackService implements PlayerLink.Owner {
         if (b == null || b.sha1 == null) return false;
         v.sent = b;
         v.discarded = 0;
-        if (v.routes != null) {
+        // If somebody else found a working address in the meantime, sort again and start with that one.
+        String good = routes.good();
+        if (v.routes != null && (good == null || v.routes.get(0).equals(good))) {
+            v.route = 0;
             push(v, b);
             return true;
         }
@@ -513,12 +520,54 @@ public final class PackService implements PlayerLink.Owner {
     private void push(Viewer v, Build b) {
         String address = v.address();
         if (address == null) return; // /packs reload just now: the new build is sent instead
+        v.sends++;
+        v.accepted = false;
+        v.done = false;
+        String ip = ip(v.player);
+        if (ip != null) host.forgetDownload(ip);
+        log.info("Sending the pack to " + v.player.getName() + ": " + address + PackHost.path(b.sha1));
+        checkLater(v);
         v.player.getScheduler().run(plugin, t -> v.player.sendResourcePacks(ResourcePackRequest.resourcePackRequest()
                 .packs(ResourcePackInfo.resourcePackInfo(PACK_ID, URI.create(address + PackHost.path(b.sha1)), b.sha1))
                 .required(required(v.player))
                 .replace(false)
                 .prompt(MM.deserialize(config().getString("prompt", "")))
                 .build()), null);
+    }
+
+    /** The next address to try; if another player found one that works, that one. */
+    private int next(Viewer v) {
+        String good = routes.good();
+        int i = good == null ? -1 : v.routes.indexOf(good);
+        return i > v.route ? i : v.route + 1;
+    }
+
+    private static String ip(Player player) {
+        InetSocketAddress a = player.getAddress();
+        return a == null || a.getAddress() == null ? null : a.getAddress().getHostAddress();
+    }
+
+    /** Says in the console where it hangs if the pack isn't loaded after a while. */
+    private void checkLater(Viewer v) {
+        int send = v.sends;
+        try {
+            worker.schedule(() -> {
+                if (v.done || v.sends != send || viewers.get(v.player.getUniqueId()) != v) return;
+                String ip = ip(v.player);
+                String state = ip == null ? null : host.download(ip);
+                String why;
+                if (!v.accepted) {
+                    why = "The game hasn't answered the question yet.";
+                } else if (state == null) {
+                    why = "Accepted, but no download arrived here: " + v.address() + " seems blocked between the player and the server.";
+                } else {
+                    why = "Accepted, the download " + state + ", but the game didn't report that the pack is loaded.";
+                }
+                log.warning(v.player.getName() + " doesn't have the pack after 30 seconds. " + why);
+            }, 30, TimeUnit.SECONDS);
+        } catch (RejectedExecutionException stopping) {
+            // the server is shutting down
+        }
     }
 
     @Override
@@ -529,7 +578,7 @@ public final class PackService implements PlayerLink.Owner {
             case FAILED_DOWNLOAD, INVALID_URL -> {
                 if (v.route + 1 >= v.routes.size()) return false;
                 log.info(v.player.getName() + " could not download the pack from " + v.address() + ", trying the next address.");
-                v.route++;
+                v.route = next(v);
             }
             case DISCARDED -> {
                 // Minecraft drops all packs when one of them fails, even the good ones.
@@ -551,10 +600,13 @@ public final class PackService implements PlayerLink.Owner {
     public void status(PlayerLink link, Packets.Status status) {
         Viewer v = viewers.get(link.player());
         if (v == null) return;
+        if (status != Packets.Status.ACCEPTED && status != Packets.Status.DOWNLOADED) v.done = true;
         switch (status) {
-            case ACCEPTED, DOWNLOADED -> {
-                // in progress
+            case ACCEPTED -> {
+                v.accepted = true;
+                log.info(v.player.getName() + " accepted the pack.");
             }
+            case DOWNLOADED -> log.info(v.player.getName() + " downloaded the pack, the game is loading it.");
             case SUCCESSFULLY_LOADED -> {
                 log.info(v.player.getName() + " loaded the merged pack.");
                 String address = v.address();
