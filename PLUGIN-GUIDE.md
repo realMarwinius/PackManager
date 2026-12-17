@@ -58,13 +58,12 @@ Put everything under `assets/<pluginname>/...`, not `assets/minecraft/...`. Then
 ## 3. Don't send the pack yourself
 
 ```java
-boolean packManager = Bukkit.getPluginManager().isPluginEnabled("PackManager");
-if (!packManager) {
-    // send your own pack as before, or leave this out
-}
+if (Bukkit.getPluginManager().getPlugin("PackManager") != null) return; // PackManager sends it
+// ... host and send your own pack as before, or leave this out
 ```
 
-Check this when a player joins, not in `onEnable` (PackManager may load later).
+Put this at the start of the code that loads, hosts or sends the pack. `getPlugin` (not `isPluginEnabled`) also works in
+`onEnable`, no matter which plugin loads first.
 
 Use `player.sendResourcePacks(...)` with `.replace(false)` for that, not `player.setResourcePack(...)`: the second one
 first removes the packs of all other plugins from the player. (PackManager blocks that, but without it they get lost.)
@@ -98,22 +97,14 @@ public void onQuit(PlayerQuitEvent e) {
 Restart and run `/packs`. The plugin has to be in the list; hover over it (or look at the hint) and it should say
 "inside the plugin jar". If it shows a link instead, the pack isn't in the jar yet: open the jar with a zip program and look for `pack.mcmeta`.
 
-## What the existing plugins need
+## Already done
 
-| Plugin | To do before its repo can be private |
-|---|---|
-| StatsLeaderboard | Nothing, the pack is already in the jar |
-| Wrapped | Nothing with PackManager, the pack is already in the jar. It may log that its pack "isn't online"; that can be ignored. (Without PackManager: `resource-pack.mode: self-host`) |
-| CardShop | Step 1 with `resourcepack`, and run `generate_resourcepack.py` before the Gradle build. Then `resource-pack.url: ""` |
-| LumenUI | Steps 1, 3 and 4 (`PackManager.java`, `MenuListener.java`). Then `resource-pack.url: ""` |
-| Dialogues | Step 1 (Maven). Then `pack.url: ""`; keep `trust-any-pack: true` |
-
-Change the `url` in the config on the server too, not only in the repo: existing config files aren't overwritten.
+StatsLeaderboard, Wrapped, Dialogues, LumenUI and CardShop follow this guide. Their repos can be private.
 
 ## Text to give to Claude for a new plugin
 
 > This plugin works together with my plugin PackManager. Put its resource pack inside the jar as a folder `pack/` with
 > `pack.mcmeta` and `assets/<pluginname>/`, as part of the normal build (generate it before the jar is made). Never download
-> the pack from GitHub, the repo is private. If the plugin PackManager is enabled, don't send the pack, PackManager merges and
+> the pack from GitHub, the repo is private. If `getPlugin("PackManager") != null`, don't send the pack, PackManager merges and
 > sends it. A player has the pack when `PlayerResourcePackStatusEvent` reports SUCCESSFULLY_LOADED for the id
 > `UUID.nameUUIDFromBytes("packmanager:merged".getBytes(StandardCharsets.UTF_8))`.

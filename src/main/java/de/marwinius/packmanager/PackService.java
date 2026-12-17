@@ -74,21 +74,21 @@ public final class PackService implements PlayerLink.Owner {
     private static final class Viewer {
         final Player player;
         final PlayerLink link;
-        final List<String> addresses;
+        volatile List<String> addresses = List.of();
         volatile Build sent;
         /** The addresses, best first; the pack is sent with the one at {@code route}. */
         volatile List<String> routes;
         volatile int route;
         volatile int discarded;
 
-        Viewer(Player player, PlayerLink link, List<String> addresses) {
+        Viewer(Player player, PlayerLink link) {
             this.player = player;
             this.link = link;
-            this.addresses = addresses;
         }
 
         String address() {
-            return routes.get(route);
+            List<String> r = routes;
+            return r == null ? null : r.get(Math.min(route, r.size() - 1));
         }
     }
 
@@ -471,7 +471,7 @@ public final class PackService implements PlayerLink.Owner {
                 log.log(Level.WARNING, "Could not watch the packs of " + player.getName() + ", plugins will also send their own.", e);
             }
         }
-        Viewer v = new Viewer(player, link, addresses(player));
+        Viewer v = new Viewer(player, link);
         viewers.put(player.getUniqueId(), v);
         player.getScheduler().runDelayed(plugin, t -> {
             if (v.sent == null) send(v);
@@ -497,6 +497,7 @@ public final class PackService implements PlayerLink.Owner {
             push(v, b);
             return true;
         }
+        v.addresses = addresses(v.player);
         routes.order(v.addresses, PackHost.path(b.sha1)).thenAccept(list -> {
             if (list.isEmpty()) {
                 log.warning("No address known for the pack. Set hosting.public-url in config.yml.");
@@ -510,8 +511,10 @@ public final class PackService implements PlayerLink.Owner {
     }
 
     private void push(Viewer v, Build b) {
+        String address = v.address();
+        if (address == null) return; // /packs reload just now: the new build is sent instead
         v.player.getScheduler().run(plugin, t -> v.player.sendResourcePacks(ResourcePackRequest.resourcePackRequest()
-                .packs(ResourcePackInfo.resourcePackInfo(PACK_ID, URI.create(v.address() + PackHost.path(b.sha1)), b.sha1))
+                .packs(ResourcePackInfo.resourcePackInfo(PACK_ID, URI.create(address + PackHost.path(b.sha1)), b.sha1))
                 .required(required(v.player))
                 .replace(false)
                 .prompt(MM.deserialize(config().getString("prompt", "")))
@@ -554,7 +557,8 @@ public final class PackService implements PlayerLink.Owner {
             }
             case SUCCESSFULLY_LOADED -> {
                 log.info(v.player.getName() + " loaded the merged pack.");
-                if (v.routes != null) routes.worked(v.address());
+                String address = v.address();
+                if (address != null) routes.worked(address);
             }
             case DECLINED -> {
                 log.info(v.player.getName() + " declined the merged pack.");
