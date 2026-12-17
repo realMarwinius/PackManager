@@ -43,10 +43,10 @@ update-online-players: false
 check-links-minutes: 0
 
 hosting:
-  # minecraft-port: players download the pack over the normal server port. Nothing to open or set up.
-  # own-port:       use the port below instead (it has to be open).
+  # The pack is offered on the Minecraft port and on 'port'. PackManager tests both and uses what works.
+  # If it doesn't work at all, open 'port' (TCP) in your panel and firewall.
+  # mode = which one is tried first: minecraft-port or own-port
   mode: minecraft-port
-  port: 8170
-  # Empty = the address the player used to join. Only needed behind Velocity, BungeeCord or TCPShield,
-  # e.g. "http://203.0.113.5:25565" (an address that leads directly to this server).
+  port: 8164
+  # An address to try before all others, e.g. "http://203.0.113.5:8164". Normally not needed.
   public-url: ""

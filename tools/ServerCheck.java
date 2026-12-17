@@ -40,6 +40,7 @@ public class ServerCheck {
 
     static class Net {
         final List<String> toPlayer = new ArrayList<>(), toServer = new ArrayList<>();
+        int retries;
         Map<String, Answer> answers = new HashMap<>();
         final List<String> status = new ArrayList<>();
         final EmbeddedChannel ch;
@@ -49,6 +50,7 @@ public class ServerCheck {
             link = new PlayerLink(new Packets(), new PlayerLink.Owner() {
                 public UUID packId() { return OURS; }
                 public Answer check(PlayerLink l, Packets.Push p) { return answers.get(p.key()); }
+                public boolean retry(PlayerLink l, Packets.Status s) { return retries-- > 0; }
                 public void status(PlayerLink l, Packets.Status s) { status.add(s.name()); }
             }, UUID.randomUUID());
             ch = new EmbeddedChannel(new ChannelOutboundHandlerAdapter() {
@@ -128,8 +130,20 @@ public class ServerCheck {
         n.push(A, "a");
         n.answer(OURS, "FAILED_DOWNLOAD");
         n.push(B, "b");
-        is(List.of("push ours", "push A", "push B"), n.toPlayer);
-        is(List.of("FAILED_DOWNLOAD ours"), n.toServer);
+        is(List.of("push ours"), n.toPlayer);
+        is(List.of("FAILED_DOWNLOAD ours", "FAILED_DOWNLOAD A", "FAILED_DOWNLOAD B"), n.toServer);
+
+        // The first address fails, the second one works: the plugin only hears about the success.
+        n = new Net();
+        n.retries = 1;
+        n.answers = Map.of("a", Answer.MERGED);
+        n.push(OURS, "o");
+        n.push(A, "a");
+        n.answer(OURS, "FAILED_DOWNLOAD");
+        is(List.of(), n.toServer);
+        n.push(OURS, "o");
+        n.answer(OURS, "SUCCESSFULLY_LOADED");
+        is(List.of("SUCCESSFULLY_LOADED ours", "SUCCESSFULLY_LOADED A"), n.toServer);
     }
 
     static void late() throws Exception {

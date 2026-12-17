@@ -32,7 +32,7 @@ Players who are online get a new version when they rejoin, or right away with `/
 ## What happens to the packs the plugins send themselves
 
 They are held back, because their content is already in the merged pack. The plugin is told "loaded" or "declined"
-under its own pack id, so it behaves as usual. If the merged pack can't be downloaded, the separate packs are sent after all.
+under its own pack id, so it behaves as usual. Players are only ever asked for one pack.
 
 ## Same file in two packs
 
@@ -41,8 +41,10 @@ pack wins and the console names the file. Change the order with `priority`.
 
 ## Hosting
 
-Players download the pack over the **normal Minecraft port**, at the address they joined with. No extra port, no upload.
-Behind Velocity, BungeeCord or TCPShield set `hosting.public-url`. The merged zip is also at `plugins/PackManager/output/pack.zip`.
+The pack is offered on the **normal Minecraft port** and on a second port (`hosting.port`, 8164). PackManager tests the address
+players join with and the server's IP on both ports, uses what works, and tries the next one if a download fails. The console
+shows the results (`Pack address ...: works`). If nothing works, open port 8164 (TCP) in the panel and the firewall, or set
+`hosting.public-url`. The merged zip is also at `plugins/PackManager/output/pack.zip`.
 
 ## Commands (`packmanager.admin`)
 

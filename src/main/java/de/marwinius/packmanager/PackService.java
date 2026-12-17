@@ -6,6 +6,7 @@ import de.marwinius.packmanager.merge.SourcePack;
 import de.marwinius.packmanager.net.PackHost;
 import de.marwinius.packmanager.net.Packets;
 import de.marwinius.packmanager.net.PlayerLink;
+import de.marwinius.packmanager.net.Routes;
 import de.marwinius.packmanager.source.Learned;
 import de.marwinius.packmanager.source.LinkCache;
 import de.marwinius.packmanager.source.PackReader;
@@ -22,12 +23,17 @@ import org.bukkit.plugin.Plugin;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.CodeSource;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,13 +74,21 @@ public final class PackService implements PlayerLink.Owner {
     private static final class Viewer {
         final Player player;
         final PlayerLink link;
-        final String address;
+        final List<String> addresses;
         volatile Build sent;
+        /** The addresses, best first; the pack is sent with the one at {@code route}. */
+        volatile List<String> routes;
+        volatile int route;
+        volatile int discarded;
 
-        Viewer(Player player, PlayerLink link, String address) {
+        Viewer(Player player, PlayerLink link, List<String> addresses) {
             this.player = player;
             this.link = link;
-            this.address = address;
+            this.addresses = addresses;
+        }
+
+        String address() {
+            return routes.get(route);
         }
     }
 
@@ -84,6 +98,7 @@ public final class PackService implements PlayerLink.Owner {
     private final LinkCache links;
     private final Learned learned;
     private final SourceFinder finder;
+    private final Routes routes;
     /** All building, downloading and learning happens here, one after the other. */
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "PackManager");
@@ -102,6 +117,8 @@ public final class PackService implements PlayerLink.Owner {
     private String lastSeen = "";
     private long nextLinkCheck = Long.MAX_VALUE;
     private volatile long nextFailHint;
+    private volatile String publicIp;
+    private volatile boolean ownPortOpen;
 
     PackService(PackManagerPlugin plugin) {
         this.plugin = plugin;
@@ -109,6 +126,7 @@ public final class PackService implements PlayerLink.Owner {
         this.data = plugin.getDataFolder().toPath();
         this.links = new LinkCache(data.resolve("cache"), log);
         this.learned = new Learned(data.resolve("data/learned.json"), log);
+        this.routes = new Routes(data.resolve("data/address.txt"), log);
         this.finder = new SourceFinder(data, Path.of("").toAbsolutePath(), links, log);
     }
 
@@ -124,13 +142,16 @@ public final class PackService implements PlayerLink.Owner {
         } catch (ReflectiveOperationException e) {
             log.log(Level.WARNING, "This server version is not fully supported: plugins will also send their own packs.", e);
         }
+        upgradeConfig();
         startHost();
         warnings();
+        worker.execute(this::findPublicIp);
         worker.scheduleWithFixedDelay(this::watch, 3, 3, TimeUnit.SECONDS);
     }
 
     void disable() {
         worker.shutdownNow();
+        routes.stop();
         viewers.values().forEach(v -> {
             if (v.link != null) v.link.detach();
         });
@@ -146,15 +167,56 @@ public final class PackService implements PlayerLink.Owner {
         return "own-port".equalsIgnoreCase(config().getString("hosting.mode", "minecraft-port"));
     }
 
+    private int port() {
+        return config().getInt("hosting.port", 8164);
+    }
+
+    /** Both ways are always open if possible, so there is a second one if players can't use the first. */
     private void startHost() {
         host = new PackHost();
         try {
-            if (ownPort()) host.startOwnPort(config().getInt("hosting.port", 8170));
-            else host.startShared();
-        } catch (Exception | LinkageError e) {
-            log.log(Level.SEVERE, ownPort()
-                    ? "Could not open port " + config().getInt("hosting.port", 8170) + ". Pick a free one under hosting.port."
-                    : "Could not use the Minecraft port for the pack. Set hosting.mode to own-port.", e);
+            host.startShared();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            log.log(Level.WARNING, "Could not use the Minecraft port for the pack", e);
+        }
+        ownPortOpen = false;
+        if (port() <= 0) return;
+        try {
+            host.startOwnPort(port());
+            ownPortOpen = true;
+        } catch (Exception e) {
+            log.warning("Port " + port() + " is already in use, so the pack is only offered on the Minecraft port. (" + e.getMessage() + ")");
+        }
+    }
+
+    /** 1.0.0 had another default port. StatsLeaderboard used 8164 before, so that one is usually open already. */
+    private void upgradeConfig() {
+        Path file = data.resolve("config.yml");
+        try {
+            String old = Files.readString(file);
+            String now = old.replaceFirst("(?m)^(\\s+port:) 8170\\s*$", "$1 8164");
+            if (now.equals(old)) return;
+            Files.writeString(file, now);
+            plugin.reloadConfig();
+        } catch (IOException e) {
+            log.warning("Could not update config.yml: " + e.getMessage());
+        }
+    }
+
+    private void findPublicIp() {
+        String ip = plugin.getServer().getIp();
+        if (ip != null && !ip.isBlank() && !ip.equals("0.0.0.0") && !ip.startsWith("127.")) {
+            publicIp = ip;
+            return;
+        }
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            String found = http.send(HttpRequest.newBuilder(URI.create("https://api.ipify.org")).timeout(Duration.ofSeconds(5)).build(),
+                    HttpResponse.BodyHandlers.ofString()).body().trim();
+            if (found.matches("[0-9.]+")) publicIp = found;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException e) {
+            log.info("Could not look up the public IP of this server (" + e.getMessage() + "), using the address players join with.");
         }
     }
 
@@ -169,7 +231,7 @@ public final class PackService implements PlayerLink.Owner {
         boolean bungee = yaml("spigot.yml").getBoolean("settings.bungeecord");
         if (velocity || bungee) {
             log.warning("This server runs behind a proxy, so players can't reach it directly. Set hosting.public-url in config.yml "
-                    + "to an address that leads to this server. Until then plugins may fall back to their own packs.");
+                    + "to an address that leads to this server, if players can't download the pack.");
         }
     }
 
@@ -191,6 +253,8 @@ public final class PackService implements PlayerLink.Owner {
         plugin.reloadConfig();
         host.stop();
         startHost();
+        routes.forgetTests();
+        viewers.values().forEach(v -> v.routes = null);
         submit(() -> {
             rejected.clear();
             build = build == null ? null : withoutSha(build);
@@ -397,11 +461,6 @@ public final class PackService implements PlayerLink.Owner {
 
     void join(Player player) {
         if (player.getUniqueId().getMostSignificantBits() == 0) return; // Bedrock (Floodgate) can't use Java packs
-        String address = address(player);
-        if (address == null) {
-            log.warning("Don't know which address " + player.getName() + " used to connect. Set hosting.public-url in config.yml.");
-            return;
-        }
         PlayerLink link = null;
         if (packets != null) {
             try {
@@ -412,7 +471,7 @@ public final class PackService implements PlayerLink.Owner {
                 log.log(Level.WARNING, "Could not watch the packs of " + player.getName() + ", plugins will also send their own.", e);
             }
         }
-        Viewer v = new Viewer(player, link, address);
+        Viewer v = new Viewer(player, link, addresses(player));
         viewers.put(player.getUniqueId(), v);
         player.getScheduler().runDelayed(plugin, t -> {
             if (v.sent == null) send(v);
@@ -433,12 +492,51 @@ public final class PackService implements PlayerLink.Owner {
         Build b = build;
         if (b == null || b.sha1 == null) return false;
         v.sent = b;
+        v.discarded = 0;
+        if (v.routes != null) {
+            push(v, b);
+            return true;
+        }
+        routes.order(v.addresses, PackHost.path(b.sha1)).thenAccept(list -> {
+            if (list.isEmpty()) {
+                log.warning("No address known for the pack. Set hosting.public-url in config.yml.");
+                return;
+            }
+            v.route = 0;
+            v.routes = list;
+            push(v, v.sent);
+        });
+        return true;
+    }
+
+    private void push(Viewer v, Build b) {
         v.player.getScheduler().run(plugin, t -> v.player.sendResourcePacks(ResourcePackRequest.resourcePackRequest()
-                .packs(ResourcePackInfo.resourcePackInfo(PACK_ID, URI.create(v.address + PackHost.path(b.sha1)), b.sha1))
+                .packs(ResourcePackInfo.resourcePackInfo(PACK_ID, URI.create(v.address() + PackHost.path(b.sha1)), b.sha1))
                 .required(required(v.player))
                 .replace(false)
                 .prompt(MM.deserialize(config().getString("prompt", "")))
                 .build()), null);
+    }
+
+    @Override
+    public boolean retry(PlayerLink link, Packets.Status status) {
+        Viewer v = viewers.get(link.player());
+        if (v == null || v.routes == null || v.sent == null) return false;
+        switch (status) {
+            case FAILED_DOWNLOAD, INVALID_URL -> {
+                if (v.route + 1 >= v.routes.size()) return false;
+                log.info(v.player.getName() + " could not download the pack from " + v.address() + ", trying the next address.");
+                v.route++;
+            }
+            case DISCARDED -> {
+                // Minecraft drops all packs when one of them fails, even the good ones.
+                if (++v.discarded > 2) return false;
+            }
+            default -> {
+                return false;
+            }
+        }
+        push(v, v.sent);
         return true;
     }
 
@@ -454,7 +552,10 @@ public final class PackService implements PlayerLink.Owner {
             case ACCEPTED, DOWNLOADED -> {
                 // in progress
             }
-            case SUCCESSFULLY_LOADED -> log.info(v.player.getName() + " loaded the merged pack.");
+            case SUCCESSFULLY_LOADED -> {
+                log.info(v.player.getName() + " loaded the merged pack.");
+                if (v.routes != null) routes.worked(v.address());
+            }
             case DECLINED -> {
                 log.info(v.player.getName() + " declined the merged pack.");
                 v.player.getScheduler().run(plugin, t -> {
@@ -462,12 +563,15 @@ public final class PackService implements PlayerLink.Owner {
                 }, null);
             }
             default -> {
-                log.warning(v.player.getName() + " could not load the merged pack (" + status + "), sending the separate packs instead.");
+                log.warning(v.player.getName() + " could not load the merged pack (" + status + ").");
+                if (v.routes != null) v.route = 0;
                 long now = System.currentTimeMillis();
                 if (status == Packets.Status.FAILED_DOWNLOAD && now > nextFailHint) {
                     nextFailHint = now + TimeUnit.MINUTES.toMillis(10);
-                    log.warning("The link was " + v.address + PackHost.path(v.sent == null ? "?" : v.sent.sha1) + " - open it in a browser. "
-                            + "If it doesn't download, players can't reach it: see 'hosting' in config.yml.");
+                    log.warning("None of these addresses worked for the player (result of this server's own test behind it):");
+                    routes.results(v.addresses).forEach((address, result) -> log.warning("  " + address + " - " + result));
+                    log.warning("Open port " + port() + " (TCP) for this server: add it as an allocation in the panel and allow it in the "
+                            + "firewall, then restart. Or set hosting.public-url.");
                 }
             }
         }
@@ -479,17 +583,41 @@ public final class PackService implements PlayerLink.Owner {
         return url;
     }
 
-    /** The address this player typed in to join is one that works for them, so the pack uses the same one. */
-    private String address(Player player) {
+    /** Every address that could lead to the pack: the one this player joined with and the server's IP, on both ports. */
+    private List<String> addresses(Player player) {
+        Set<String> out = new LinkedHashSet<>();
         String fixed = publicUrl();
-        if (!fixed.isEmpty()) return fixed.contains("://") ? fixed : "http://" + fixed;
+        if (!fixed.isEmpty()) out.add(fixed.contains("://") ? fixed : "http://" + fixed);
+
+        String joined = null;
+        int joinedPort = plugin.getServer().getPort();
         InetSocketAddress used = player.getVirtualHost();
-        if (used == null) return null;
-        String name = used.getHostString().split("[\0/]", 2)[0]; // mod loaders and proxies append extra data
-        if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
-        if (name.contains(":") && !name.startsWith("[")) name = "[" + name + "]";
-        if (!name.matches("[A-Za-z0-9._-]+|\\[[0-9a-fA-F:.]+]")) return null;
-        return "http://" + name + ":" + (ownPort() ? config().getInt("hosting.port", 8170) : used.getPort());
+        if (used != null) {
+            joined = used.getHostString().split("[\0/]", 2)[0]; // mod loaders and proxies append extra data
+            if (joined.endsWith(".")) joined = joined.substring(0, joined.length() - 1);
+            if (joined.contains(":") && !joined.startsWith("[")) joined = "[" + joined + "]";
+            if (!joined.matches("[A-Za-z0-9._-]+|\\[[0-9a-fA-F:.]+]")) joined = null;
+            if (used.getPort() > 0) joinedPort = used.getPort();
+        }
+        Set<String> game = new LinkedHashSet<>();
+        Set<String> own = new LinkedHashSet<>();
+        if (joined != null) {
+            game.add("http://" + joined + ":" + joinedPort);
+            own.add("http://" + joined + ":" + port());
+        }
+        if (publicIp != null) {
+            game.add("http://" + publicIp + ":" + plugin.getServer().getPort());
+            own.add("http://" + publicIp + ":" + port());
+        }
+        if (!ownPortOpen) own.clear();
+        out.addAll(ownPort() ? own : game);
+        out.addAll(ownPort() ? game : own);
+        return List.copyOf(out);
+    }
+
+    /** Where players get the pack from, null if nobody has loaded it yet. */
+    String address() {
+        return routes.good();
     }
 
     Build build() {

@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>A pack that is already part of the merged pack is not sent to the player. Its plugin still gets the normal
  * answer ("accepted", "loaded", "declined") under its own pack id, so it works as if its pack had been sent.
- * If the merged pack can't be downloaded, the held back packs are sent after all.
+ * If the merged pack finally can't be loaded, they are told that too.
  *
  * <p>Everything here runs on the connection's network thread.
  */
@@ -43,6 +43,9 @@ public final class PlayerLink extends ChannelDuplexHandler {
         UUID packId();
 
         Answer check(PlayerLink link, Push push);
+
+        /** The merged pack couldn't be loaded. True = it is sent again, so this isn't final. */
+        boolean retry(PlayerLink link, Status status);
 
         void status(PlayerLink link, Status status);
     }
@@ -97,13 +100,13 @@ public final class PlayerLink extends ChannelDuplexHandler {
             if (push.id().equals(owner.packId())) {
                 sent = true;
                 result = null;
-            } else if (!failed() && hold(push)) {
+            } else if (hold(push)) {
                 promise.trySuccess();
                 return;
             } else {
                 separate.add(push.id());
             }
-        } else if (sent && !failed() && packets.isPop(msg)) {
+        } else if (sent && packets.isPop(msg)) {
             remove(packets.popId(msg));
             promise.trySuccess();
             return;
@@ -164,7 +167,7 @@ public final class PlayerLink extends ChannelDuplexHandler {
         run(() -> {
             for (Push p : List.copyOf(waiting.values())) {
                 if (!waiting.containsKey(p.id())) continue;
-                Answer a = failed() ? Answer.SEPARATE : owner.check(this, p);
+                Answer a = owner.check(this, p);
                 if (a == Answer.WAIT) continue;
                 waiting.remove(p.id());
                 if (a == Answer.SEPARATE) {
@@ -181,24 +184,17 @@ public final class PlayerLink extends ChannelDuplexHandler {
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
-        super.channelRead(ctx, msg);
-        if (!packets.isStatus(msg) || !owner.packId().equals(packets.statusId(msg))) return;
-        Status s = packets.status(msg);
-        switch (s) {
-            case ACCEPTED, DOWNLOADED -> replaced.keySet().forEach(id -> answer(id, s));
-            case SUCCESSFULLY_LOADED, DECLINED -> {
-                result = s;
-                replaced.keySet().forEach(id -> answer(id, s));
-            }
-            default -> {
-                result = s;
-                List<Push> all = new ArrayList<>(replaced.values());
-                all.addAll(waiting.values());
-                replaced.clear();
-                waiting.clear();
-                all.forEach(this::forward);
-            }
+        Status s = packets.isStatus(msg) && owner.packId().equals(packets.statusId(msg)) ? packets.status(msg) : null;
+        if (s == null) {
+            super.channelRead(ctx, msg);
+            return;
         }
+        boolean progress = s == Status.ACCEPTED || s == Status.DOWNLOADED;
+        boolean failed = !progress && s != Status.SUCCESSFULLY_LOADED && s != Status.DECLINED;
+        if (failed && owner.retry(this, s)) return; // other plugins only hear about the final result
+        super.channelRead(ctx, msg);
+        if (!progress) result = s;
+        replaced.keySet().forEach(id -> answer(id, s));
         owner.status(this, s);
     }
 
@@ -207,10 +203,6 @@ public final class PlayerLink extends ChannelDuplexHandler {
         ctx.executor().execute(() -> {
             if (!ctx.isRemoved()) ctx.fireChannelRead(packets.newStatus(id, s));
         });
-    }
-
-    private boolean failed() {
-        return result != null && result != Status.SUCCESSFULLY_LOADED && result != Status.DECLINED;
     }
 
     private void run(Runnable r) {

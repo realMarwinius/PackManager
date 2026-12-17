@@ -56,6 +56,7 @@ final class PacksCommand implements TabExecutor {
         }
         tell(sender, "<gray>" + b.parts().size() + " packs merged: <white>" + b.files() + "</white> files, <white>"
                 + size(b.bytes()) + "</white>. Top pack wins.");
+        tell(sender, service.address() == null ? "<gray>Nobody has downloaded it yet." : "<gray>Download works from <white>" + service.address());
         for (PackService.Part p : b.parts()) {
             sender.sendMessage(MM.deserialize("<dark_gray>- <aqua><name></aqua> <gray><files> files",
                             Placeholder.unparsed("name", p.name()), Placeholder.unparsed("files", String.valueOf(p.files())))
