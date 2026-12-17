@@ -99,7 +99,8 @@ Restart and run `/packs`. The plugin has to be in the list; hover over it (or lo
 
 ## Already done
 
-StatsLeaderboard, Wrapped, Dialogues, LumenUI and CardShop follow this guide. Their repos can be private.
+StatsLeaderboard, Wrapped and Dialogues follow this guide. Their repos can be private.
+LumenUI and CardShop are not part of it yet.
 
 ## Text to give to Claude for a new plugin
 
